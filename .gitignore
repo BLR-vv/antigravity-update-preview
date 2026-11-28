@@ -1,0 +1,14 @@
+# Local runtime data & auto-generated launchers
+cache/
+runtime/StartUpdatePreviewDaemon.vbs
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp

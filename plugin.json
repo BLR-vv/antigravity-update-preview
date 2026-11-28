@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-update-preview",
+  "displayName": "Antigravity 更新预览确认",
+  "version": "1.0.0",
+  "description": "拦截 Antigravity 桌面端更新按钮点击，弹窗展示官方最新更新内容并支持二次确认后再重启更新。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "查看 Antigravity 最新版本的更新内容并翻译成中文",
+    "把最新待更新版本的中文更新说明写入更新预览插件缓存",
+    "检查更新预览弹窗插件的服务运行状态"
+  ]
+}
