@@ -10,7 +10,7 @@
 - **自带零依赖前端挂载**：内置轻量 CDP 注入器（[cdp-injector.mjs](runtime/cdp-injector.mjs)），通过 Electron 原生 `--remote-debugging-port=0` 与 `DevToolsActivePort` 非侵入式挂载弹窗与样式，无需依赖其他第三方补丁，不破坏客户端签名；严格校验宿主页指纹，绝不注入内置浏览器标签页。
 - **自动兼容 `theme-patch`**：如果本机已经安装了 `chuanban-antigravity-theme-patch`，安装脚本会自动检测并无冲突复用其 `user/custom.js` 与 `custom.css` 热重载通道，卸载时无损还原原有自定义内容。
 - **官方日志自动聚合**：本地轻量服务自动读取当前版本与待更新版本，拉取并解析官方 `https://antigravity.google/docs/changelog.md` 中的 `Antigravity App` 章节，跨多版本时自动聚合展示。
-- **中文译文与一键切换**：内置近期版本中文译文，支持弹窗内「中文 / 原文」实时切换；遇到全新版本暂无译文时自动展示英文原文，并可配合内置 Agent Skill 一键翻译写入本地缓存。
+- **三层中文译文与一键切换**：内置近期版本精校中文译文，支持自动同步 GitHub 仓库最新社区译文，也支持通过环境变量接入任意 OpenAI 兼容 API（如 DeepSeek / 硅基流动 / OpenAI / Ollama）在发现新版本时自动高质量翻译入库；无译文时可一键复制指令发给 Antigravity 自动翻译写入，支持「中文 / 原文」随时切换。
 - **随时手动预览**：按下 `Ctrl + Shift + U` 随时唤起更新预览弹窗；按 `Esc` 或点击遮罩关闭。
 
 ## 环境要求
@@ -92,6 +92,10 @@ node runtime/install.mjs uninstall
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `AG_UPDATE_PREVIEW_PORT` | `47621` | 自定义本地回环服务端口（修改后请重新执行 `node runtime/install.mjs install`） |
+| `AG_UPDATE_PREVIEW_TRANSLATIONS_URL` | GitHub 仓库 `default-translations.json` | 云端精校译文同步地址（设为 `off` 可关闭自动同步） |
+| `AG_TRANSLATE_API_KEY` | 空（可选） | 配置后发现未缓存新版本时自动调用 OpenAI 兼容 API 翻译并写入本地缓存 |
+| `AG_TRANSLATE_API_BASE` | `https://api.openai.com/v1` | 可选，自定义 OpenAI 兼容接口地址（如 DeepSeek / 硅基流动 / 本地 Ollama） |
+| `AG_TRANSLATE_MODEL` | `gpt-4o-mini` | 可选，配合 `AG_TRANSLATE_API_KEY` 使用的模型名称 |
 | `AG_UPDATE_PREVIEW_MODE` | `auto` | 挂载模式：`auto`（默认自动选择）、`standalone`（强制使用内置 CDP 注入器）、`theme-patch`（强制复用 `theme-patch`） |
 | `AG_THEME_PATCH_USER_DIR` | `~/.gemini/antigravity/theme-patch/user` | 自定义 `theme-patch` 用户目录路径（仅在 `theme-patch` 模式下使用） |
 

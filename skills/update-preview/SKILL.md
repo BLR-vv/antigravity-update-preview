@@ -23,7 +23,9 @@ node runtime/install.mjs info --force
 
 ## 2. 将新版本的中文翻译写入弹窗缓存
 
-当检测到官方发布了尚无中文译文的新版本（返回数据中某版本缺少 `zh` 字段）时：
+本地服务会按优先级合并：内置 `runtime/default-translations.json` → 云端仓库同步译文 → 用户本地 `cache/translations.json`（若配置了 `AG_TRANSLATE_API_KEY` 也会自动调用 LLM 翻译并写入缓存）。
+
+当检测到官方发布了尚无中文译文的新版本（返回数据中某版本缺少 `zh` 字段）或需要 AI 精修译文时：
 
 1. 读取 `info --force` 中该版本的英文 `headline`、`summary`、`improvements`、`fixes`（及 `otherSections`）。
 2. 将其翻译为自然、准确的简体中文，保持条目一一对应。

@@ -33,7 +33,17 @@ const PORT = Number(process.env.AG_UPDATE_PREVIEW_PORT || 47621);
 const CHANGELOG_URL = 'https://antigravity.google/docs/changelog.md';
 const RELEASES_BASE_URL = 'https://antigravity.google/releases?tab=hub';
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 分钟缓存
+const REMOTE_TRANS_TTL_MS = 30 * 60 * 1000; // 30 分钟云端译文缓存
 const SERVER_VERSION = '1.0.0';
+const REMOTE_TRANSLATIONS_URL =
+  process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL === 'off'
+    ? ''
+    : process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL ||
+      'https://raw.githubusercontent.com/BLR-vv/antigravity-update-preview/main/runtime/default-translations.json';
+const REMOTE_TRANSLATIONS_CACHE_PATH = path.join(CACHE_DIR, 'remote-translations.json');
+const LLM_API_KEY = String(process.env.AG_TRANSLATE_API_KEY || '').trim();
+const LLM_API_BASE = String(process.env.AG_TRANSLATE_API_BASE || 'https://api.openai.com/v1').replace(/\/+$/, '');
+const LLM_MODEL = String(process.env.AG_TRANSLATE_MODEL || 'gpt-4o-mini').trim();
 
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
 
@@ -455,10 +465,130 @@ function readTranslationFile(filePath, slot) {
   }
 }
 
+const cachedRemoteTranslations = { mtimeMs: -1, map: {} };
+let remoteTransLastFetchedAt = 0;
+
 function loadTranslations() {
   const bundled = readTranslationFile(BUNDLED_TRANSLATIONS_PATH, cachedBundledTranslations);
+  const remote = readTranslationFile(REMOTE_TRANSLATIONS_CACHE_PATH, cachedRemoteTranslations);
   const user = readTranslationFile(TRANSLATIONS_PATH, cachedUserTranslations);
-  return { ...bundled, ...user };
+  return { ...bundled, ...remote, ...user };
+}
+
+function saveUserTranslation(version, entry) {
+  const ver = String(version || '').trim().replace(/^v/i, '');
+  if (!ver || !entry || typeof entry !== 'object') return false;
+  const existingUser = { ...readTranslationFile(TRANSLATIONS_PATH, cachedUserTranslations) };
+  existingUser[ver] = entry;
+  const tmp = `${TRANSLATIONS_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(existingUser, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, TRANSLATIONS_PATH);
+  cachedUserTranslations.mtimeMs = -1;
+  cachedUserTranslations.map = existingUser;
+  return true;
+}
+
+async function syncRemoteTranslations({ force = false } = {}) {
+  if (!REMOTE_TRANSLATIONS_URL) return false;
+  const now = Date.now();
+  if (!force && remoteTransLastFetchedAt > 0 && now - remoteTransLastFetchedAt < REMOTE_TRANS_TTL_MS) {
+    return false;
+  }
+  remoteTransLastFetchedAt = now;
+  try {
+    const raw = await fetchUrlText(REMOTE_TRANSLATIONS_URL, 8000);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const tmp = `${REMOTE_TRANSLATIONS_CACHE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, REMOTE_TRANSLATIONS_CACHE_PATH);
+    cachedRemoteTranslations.mtimeMs = -1;
+    cachedRemoteTranslations.map = parsed;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const inFlightTranslations = new Map();
+
+async function autoTranslateReleaseWithLlm(release) {
+  if (!LLM_API_KEY || !release || !release.version) return null;
+  const ver = String(release.version).trim().replace(/^v/i, '');
+  if (inFlightTranslations.has(ver)) {
+    return inFlightTranslations.get(ver);
+  }
+
+  const job = (async () => {
+    try {
+      const srcPayload = {
+        headline: release.headline || '',
+        summary: release.summary || '',
+        improvements: Array.isArray(release.improvements) ? release.improvements : [],
+        fixes: Array.isArray(release.fixes) ? release.fixes : [],
+        ...(Array.isArray(release.otherSections) && release.otherSections.length > 0
+          ? { otherSections: release.otherSections }
+          : {})
+      };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 20000);
+      let respJson;
+      try {
+        const resp = await fetch(`${LLM_API_BASE}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${LLM_API_KEY}`
+          },
+          body: JSON.stringify({
+            model: LLM_MODEL,
+            temperature: 0.2,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Translate the given Google Antigravity release notes JSON into natural, accurate Simplified Chinese. Keep the exact JSON schema and array lengths, preserve inline backtick code spans and proper product/UI terms verbatim, and return ONLY valid JSON.'
+              },
+              { role: 'user', content: JSON.stringify(srcPayload) }
+            ]
+          }),
+          signal: ctrl.signal
+        });
+        if (!resp.ok) throw new Error(`LLM HTTP ${resp.status}`);
+        respJson = await resp.json();
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const content = respJson?.choices?.[0]?.message?.content;
+      if (!content || typeof content !== 'string') throw new Error('Empty LLM response');
+      const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const translated = JSON.parse(cleaned);
+      if (!translated || typeof translated !== 'object') throw new Error('Invalid translated JSON');
+
+      const entry = {
+        source: 'llm',
+        translatedAt: new Date().toISOString(),
+        headline: typeof translated.headline === 'string' ? translated.headline : srcPayload.headline,
+        summary: typeof translated.summary === 'string' ? translated.summary : srcPayload.summary,
+        improvements: Array.isArray(translated.improvements) ? translated.improvements : srcPayload.improvements,
+        fixes: Array.isArray(translated.fixes) ? translated.fixes : srcPayload.fixes,
+        ...(Array.isArray(translated.otherSections) ? { otherSections: translated.otherSections } : {})
+      };
+      saveUserTranslation(ver, entry);
+      appendLog(`LLM auto-translated v${ver} via ${LLM_MODEL} and cached.`);
+      return entry;
+    } catch (err) {
+      appendLog(`LLM auto-translate v${ver} failed: ${err && err.message ? err.message : String(err)}`);
+      return null;
+    } finally {
+      inFlightTranslations.delete(ver);
+    }
+  })();
+
+  inFlightTranslations.set(ver, job);
+  return job;
 }
 
 async function getAppReleases({ force = false } = {}) {
@@ -515,7 +645,6 @@ function attachTranslation(release, transMap) {
 async function buildUpdateInfoPayload({ force = false } = {}) {
   const local = detectLocalUpdateState();
   const changelog = await getAppReleases({ force });
-  const transMap = loadTranslations();
   const all = changelog.releases || [];
 
   const latestOfficialVersion = all.length > 0 ? all[0].version : null;
@@ -552,6 +681,29 @@ async function buildUpdateInfoPayload({ force = false } = {}) {
     }
   } else {
     selected = all.slice(0, 3);
+  }
+
+  let transMap = loadTranslations();
+  const hasMissing = selected.some((r) => !transMap[r.version] && !transMap[`v${r.version}`]);
+  if (hasMissing && REMOTE_TRANSLATIONS_URL) {
+    const synced = await syncRemoteTranslations({ force });
+    if (synced) {
+      transMap = loadTranslations();
+    }
+  }
+
+  if (LLM_API_KEY && selected.length > 0) {
+    const missing = selected
+      .filter((r) => !transMap[r.version] && !transMap[`v${r.version}`])
+      .slice(0, 3);
+    if (missing.length > 0) {
+      const translatedEntries = await Promise.all(missing.map((r) => autoTranslateReleaseWithLlm(r)));
+      for (let i = 0; i < missing.length; i++) {
+        if (translatedEntries[i]) {
+          transMap[missing[i].version] = translatedEntries[i];
+        }
+      }
+    }
   }
 
   const releases = selected.map((r) => attachTranslation(r, transMap));
@@ -696,13 +848,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Missing version or translation object' }, origin);
         return;
       }
-      const existingUser = { ...readTranslationFile(TRANSLATIONS_PATH, cachedUserTranslations) };
-      existingUser[ver] = entry;
-      const tmp = `${TRANSLATIONS_PATH}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(existingUser, null, 2) + '\n', 'utf8');
-      fs.renameSync(tmp, TRANSLATIONS_PATH);
-      cachedUserTranslations.mtimeMs = -1;
-      cachedUserTranslations.map = existingUser;
+      saveUserTranslation(ver, entry);
       sendJson(res, 200, { ok: true, version: ver }, origin);
       return;
     }
@@ -776,6 +922,6 @@ server.listen(PORT, HOST, () => {
   } catch {}
   appendLog(`Started antigravity-update-preview server v${SERVER_VERSION} on http://${HOST}:${PORT} (PID ${process.pid})`);
   cdpInjector.start();
-  // 启动后异步预热一次更新日志缓存，让首次点击更新按钮秒开
-  getAppReleases({ force: false }).catch(() => {});
+  // 启动后异步预热更新日志与待更新版本的中文译文缓存，让首次点击更新按钮秒开
+  buildUpdateInfoPayload({ force: false }).catch(() => {});
 });

@@ -241,7 +241,14 @@
     const lines = [];
     const cur = payload.local?.currentVersion ? `v${payload.local.currentVersion}` : '未知';
     const next = payload.targetVersion ? `v${payload.targetVersion}` : '最新';
-    lines.push(`请帮我总结/翻译以下 Antigravity 桌面端更新内容（${cur} → ${next}）：`);
+    const missingZh = payload.releases.some((r) => !r.zh);
+    if (missingZh) {
+      lines.push(
+        `请将以下 Antigravity 桌面端更新内容（${cur} → ${next}）翻译为自然准确的简体中文，并通过 POST ${API_BASE}/api/save-translation 写入更新预览插件缓存（请求体格式：{"version":"版本号","translation":{"headline":"...","summary":"...","improvements":[...],"fixes":[...]}}）：`
+      );
+    } else {
+      lines.push(`Antigravity 桌面端更新内容（${cur} → ${next}）：`);
+    }
     lines.push('');
     for (const rel of payload.releases) {
       const useZh = lang === 'zh' && rel.zh;
@@ -357,13 +364,15 @@
     header.appendChild(headerActions);
     dialog.appendChild(header);
 
-    // 2. Body
+    // 2. Body（标注 data-markdown-root 与 translate="no" 防止外部全局 DOM 汉化脚本误改英文原文）
     const body = createEl('div', 'ag-up-body');
+    body.setAttribute('data-markdown-root', 'true');
+    body.setAttribute('translate', 'no');
 
     if (loading && !payload) {
       const loadingBox = createEl('div', 'ag-up-state-box');
       loadingBox.appendChild(createEl('div', 'ag-up-spinner'));
-      loadingBox.appendChild(createEl('div', 'ag-up-state-title', '正在获取官方更新日志…'));
+      loadingBox.appendChild(createEl('div', 'ag-up-state-title', '正在获取官方更新日志与中文译文…'));
       loadingBox.appendChild(createEl('div', 'ag-up-state-desc', '正在读取本机待更新版本并同步 antigravity.google/docs/changelog.md'));
       body.appendChild(loadingBox);
     } else if (errorMsg && !payload) {
@@ -409,8 +418,13 @@
           const leftMeta = createEl('div', 'ag-up-release-meta');
           leftMeta.appendChild(createEl('span', 'ag-up-release-ver', `v${rel.version}`));
           if (rel.date) leftMeta.appendChild(createEl('span', 'ag-up-release-date', rel.date));
-          if (useZh) leftMeta.appendChild(createEl('span', 'ag-up-tag ag-up-tag-zh', '中文译文'));
-          else leftMeta.appendChild(createEl('span', 'ag-up-tag ag-up-tag-en', '官方原文'));
+          if (useZh) {
+            leftMeta.appendChild(
+              createEl('span', 'ag-up-tag ag-up-tag-zh', rel.zh.source === 'llm' ? 'AI 译文' : '中文译文')
+            );
+          } else {
+            leftMeta.appendChild(createEl('span', 'ag-up-tag ag-up-tag-en', '官方原文'));
+          }
           cardHead.appendChild(leftMeta);
 
           const imps = (useZh && Array.isArray(rel.zh.improvements) ? rel.zh.improvements : rel.improvements) || [];
@@ -475,8 +489,10 @@
             card.appendChild(sec);
           }
 
-          if (Array.isArray(rel.otherSections) && rel.otherSections.length > 0) {
-            for (const extra of rel.otherSections) {
+          const otherSections =
+            (useZh && Array.isArray(rel.zh.otherSections) ? rel.zh.otherSections : rel.otherSections) || [];
+          if (otherSections.length > 0) {
+            for (const extra of otherSections) {
               if (!extra || !Array.isArray(extra.items) || extra.items.length === 0) continue;
               const sec = createEl('div', 'ag-up-section');
               sec.appendChild(createEl('div', 'ag-up-section-title', `${extra.title}（${extra.items.length}）`));
@@ -509,7 +525,9 @@
     leftLinks.appendChild(officialLink);
 
     if (payload && Array.isArray(payload.releases) && payload.releases.length > 0) {
-      const copyBtn = createEl('button', 'ag-up-link-btn', '复制更新说明');
+      const hasMissing = payload.releases.some((r) => !r.zh);
+      const copyLabel = hasMissing ? '复制 AI 翻译入库指令' : '复制更新说明';
+      const copyBtn = createEl('button', 'ag-up-link-btn', copyLabel);
       copyBtn.type = 'button';
       copyBtn.addEventListener('click', async () => {
         const text = buildCopyText(payload, currentLang);
@@ -517,7 +535,7 @@
           await navigator.clipboard.writeText(text);
           copyBtn.textContent = '✓ 已复制';
           setTimeout(() => {
-            if (document.contains(copyBtn)) copyBtn.textContent = '复制更新说明';
+            if (document.contains(copyBtn)) copyBtn.textContent = copyLabel;
           }, 1800);
         } catch {
           copyBtn.textContent = '复制失败';
@@ -589,6 +607,7 @@
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', '更新内容预览与二次确认');
+    overlay.setAttribute('translate', 'no');
 
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeModal();

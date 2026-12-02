@@ -820,7 +820,7 @@ async function main() {
 
   if (cmd === 'info') {
     const force = process.argv.includes('--force') || process.argv.includes('-f');
-    const res = await httpRequest('GET', `/api/update-info${force ? '?force=1' : ''}`, 15000);
+    const res = await httpRequest('GET', `/api/update-info${force ? '?force=1' : ''}`, 25000);
     console.log(JSON.stringify(res.json ?? { ok: false, status: res.status, text: res.text }, null, 2));
     return;
   }
