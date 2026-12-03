@@ -1,17 +1,48 @@
-# Antigravity 更新预览确认（antigravity-update-preview）
+<div align="center">
+  <img src="assets/logo.svg" alt="Antigravity Update Preview Logo" width="84" height="84" />
+  <h1>Antigravity 更新预览确认</h1>
+  <p><strong>点击「更新」前先看清改了什么 —— 拦截 Antigravity 桌面端直接重启，弹窗预览中英双语官方更新日志，二次确认后再安装。</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/Antigravity-Desktop%20Plugin-8C2D23?style=flat-square" alt="Antigravity Plugin" />
+    <img src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 18" />
+    <img src="https://img.shields.io/badge/Dependencies-Zero-0EA5E9?style=flat-square" alt="Zero Dependencies" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-6366F1?style=flat-square" alt="Cross Platform" />
+    <img src="https://img.shields.io/badge/License-MIT-D97757?style=flat-square" alt="MIT License" />
+  </p>
+</div>
 
-在 Google Antigravity 桌面端有新版本可用时，拦截「更新」按钮的直接重启行为，先弹出中文 / 原文更新内容预览框，经二次确认后再执行重启更新。
+---
 
-**开箱即用 · 零外部插件依赖 · 零第三方 npm 依赖 · 不修改客户端 `.asar`**。
+## 效果预览
+
+点击 Antigravity 左下角 **「Update Available / 重启以更新」** 按钮（或随时按 `Ctrl + Shift + U`），自动暂缓重启并弹出更新预览确认框：
+
+<p align="center">
+  <img src="assets/preview-light.png" alt="浅色模式 · 中文更新预览与二次确认弹窗" width="820" />
+  <br />
+  <sub>▲ 浅色模式实机效果：自动识别当前与待更新版本、安装包就绪大小、分点展示改进与修复，二次确认后再放行重启</sub>
+</p>
+
+| 深色模式 · 中文译文 | 深色模式 · 一键切换官方原文 |
+| :---: | :---: |
+| ![深色模式中文译文预览](assets/preview-dark.png) | ![深色模式英文原文切换预览](assets/preview-en.png) |
+
+---
+
+## 为什么需要它？
+
+- **防止手滑误点直接重启**：原生点击「更新」会立刻关闭窗口并覆盖安装，长任务跑到一半或装了定制配置时经常踩坑。
+- **不用再切浏览器翻英文日志**：弹窗自动拉取官方 `changelog.md`，跨多版本时自动聚合展示，并支持「中文 / 原文」一键切换。
+- **开箱即用、零外部依赖**：无需安装任何第三方插件，零 `npm install`，不修改客户端 `.asar` 与签名。
 
 ## 核心特性
 
 - **防误触二次确认**：在前端捕获阶段拦截「Update Available / 发现可用更新 / Restart to Update / 重启以更新」等按钮点击（兼容宽屏文案与窄屏纯图标），点击「确认重启并更新」才放行原生重启流程。
-- **自带零依赖前端挂载**：内置轻量 CDP 注入器（[cdp-injector.mjs](runtime/cdp-injector.mjs)），通过 Electron 原生 `--remote-debugging-port=0` 与 `DevToolsActivePort` 非侵入式挂载弹窗与样式，无需依赖其他第三方补丁，不破坏客户端签名；严格校验宿主页指纹，绝不注入内置浏览器标签页。
+- **自带零依赖前端挂载**：内置轻量 CDP 注入器（[cdp-injector.mjs](runtime/cdp-injector.mjs)），通过 Electron 原生 `--remote-debugging-port=0` 与 `DevToolsActivePort` 非侵入式挂载弹窗与样式；严格校验宿主页指纹，绝不注入内置浏览器标签页。
 - **自动兼容 `theme-patch`**：如果本机已经安装了 `chuanban-antigravity-theme-patch`，安装脚本会自动检测并无冲突复用其 `user/custom.js` 与 `custom.css` 热重载通道，卸载时无损还原原有自定义内容。
 - **官方日志自动聚合**：本地轻量服务自动读取当前版本与待更新版本，拉取并解析官方 `https://antigravity.google/docs/changelog.md` 中的 `Antigravity App` 章节，跨多版本时自动聚合展示。
 - **三层中文译文与一键切换**：内置近期版本精校中文译文，支持自动同步 GitHub 仓库最新社区译文，也支持通过环境变量接入任意 OpenAI 兼容 API（如 DeepSeek / 硅基流动 / OpenAI / Ollama）在发现新版本时自动高质量翻译入库；无译文时可一键复制指令发给 Antigravity 自动翻译写入，支持「中文 / 原文」随时切换。
-- **随时手动预览**：按下 `Ctrl + Shift + U` 随时唤起更新预览弹窗；按 `Esc` 或点击遮罩关闭。
+- **浅色 / 深色双主题自适应**：自动跟随 Antigravity 桌面端当前主题切换配色，随时按 `Ctrl + Shift + U` 手动预览，按 `Esc` 或点击遮罩关闭。
 
 ## 环境要求
 
@@ -51,7 +82,7 @@ node runtime/install.mjs install
 ### 方式二：让 Antigravity Agent 帮你安装
 
 直接把本仓库地址发给 Antigravity，输入：
-> 帮我把 `antigravity-update-preview` 克隆到 `~/.gemini/config/plugins/antigravity-update-preview` 并运行 `node runtime/install.mjs install` 完成安装。
+> 帮我把 `https://github.com/BLR-vv/antigravity-update-preview` 克隆到 `~/.gemini/config/plugins/antigravity-update-preview` 并运行 `node runtime/install.mjs install` 完成安装。
 
 ## 日常使用与翻译新版本
 
@@ -104,7 +135,11 @@ node runtime/install.mjs uninstall
 ```text
 antigravity-update-preview/
 ├── plugin.json                        # Antigravity 插件清单
-├── assets/logo.svg                    # 插件图标
+├── assets/
+│   ├── logo.svg                       # 插件图标
+│   ├── preview-light.png              # 浅色模式实机预览图
+│   ├── preview-dark.png               # 深色模式中文预览图
+│   └── preview-en.png                 # 深色模式原文切换预览图
 ├── skills/update-preview/SKILL.md     # 配套 Agent 技能（查询、翻译入库、生命周期管理）
 └── runtime/
     ├── install.mjs                    # 一键安装 / 重启客户端 / 启停 / 卸载 CLI
@@ -121,4 +156,4 @@ antigravity-update-preview/
 
 - 后台服务仅绑定 `127.0.0.1` 回环地址，并严格校验请求 `Origin` 仅允许本地回环来源。
 - 内置 CDP 注入器仅连接本机 `127.0.0.1` 的 Antigravity 主窗口，严格跳过内置浏览器标签页和外部网页。
-- 网络请求仅访问官方公开更新日志 `https://antigravity.google/docs/changelog.md`，不收集或上报任何本地数据。
+- 网络请求仅访问官方公开更新日志 `https://antigravity.google/docs/changelog.md` 与可选云端译文 JSON，不收集或上报任何本地数据。
