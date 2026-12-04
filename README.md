@@ -41,7 +41,9 @@
 - **自带零依赖前端挂载**：内置轻量 CDP 注入器（[cdp-injector.mjs](runtime/cdp-injector.mjs)），通过 Electron 原生 `--remote-debugging-port=0` 与 `DevToolsActivePort` 非侵入式挂载弹窗与样式；严格校验宿主页指纹，绝不注入内置浏览器标签页。
 - **自动兼容 `theme-patch`**：如果本机已经安装了 `chuanban-antigravity-theme-patch`，安装脚本会自动检测并无冲突复用其 `user/custom.js` 与 `custom.css` 热重载通道，卸载时无损还原原有自定义内容。
 - **官方日志自动聚合**：本地轻量服务自动读取当前版本与待更新版本，拉取并解析官方 `https://antigravity.google/docs/changelog.md` 中的 `Antigravity App` 章节，跨多版本时自动聚合展示。
-- **三层中文译文与一键切换**：内置近期版本精校中文译文，支持自动同步 GitHub 仓库最新社区译文，也支持通过环境变量接入任意 OpenAI 兼容 API（如 DeepSeek / 硅基流动 / OpenAI / Ollama）在发现新版本时自动高质量翻译入库；无译文时可一键复制指令发给 Antigravity 自动翻译写入，支持「中文 / 原文」随时切换。
+- **双通道稳定实时翻译（彻底告别限流失效）**：
+  - **云端零配置自动维护**：仓库内置 GitHub Actions 定时任务（使用免费的 GitHub Models `gpt-4o-mini` 每 2 小时自动巡检官网并提交新版中文译文），客户端自动通过 **GitHub Raw + jsDelivr 双镜像**拉取同步；
+  - **弹窗可视化本地直翻**：右上角点击「译文设置」即可一键选择 DeepSeek / 硅基流动 / Gemini / OpenAI / 本地 Ollama，配置仅保存在本地 `cache/config.json`，新版本发布秒级直翻并永久缓存；也支持无 Key 时一键复制指令让 Antigravity 写入。
 - **浅色 / 深色双主题自适应**：自动跟随 Antigravity 桌面端当前主题切换配色，随时按 `Ctrl + Shift + U` 手动预览，按 `Esc` 或点击遮罩关闭。
 
 ## 环境要求
@@ -144,6 +146,7 @@ antigravity-update-preview/
 └── runtime/
     ├── install.mjs                    # 一键安装 / 重启客户端 / 启停 / 卸载 CLI
     ├── server.mjs                     # 127.0.0.1 本地轻量更新日志服务
+    ├── sync-translations.mjs          # GitHub Actions 定时自动同步并翻译脚本
     ├── cdp-injector.mjs               # 内置零依赖 CDP 前端注入器（兼容 Node 18+）
     ├── frontend-module.js             # 桌面前端拦截与二次确认弹窗模块
     ├── frontend-style.css             # 弹窗浅色 / 深色双主题样式

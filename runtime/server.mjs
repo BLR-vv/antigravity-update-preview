@@ -33,17 +33,14 @@ const PORT = Number(process.env.AG_UPDATE_PREVIEW_PORT || 47621);
 const CHANGELOG_URL = 'https://antigravity.google/docs/changelog.md';
 const RELEASES_BASE_URL = 'https://antigravity.google/releases?tab=hub';
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 分钟缓存
-const REMOTE_TRANS_TTL_MS = 30 * 60 * 1000; // 30 分钟云端译文缓存
-const SERVER_VERSION = '1.0.0';
-const REMOTE_TRANSLATIONS_URL =
-  process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL === 'off'
-    ? ''
-    : process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL ||
-      'https://raw.githubusercontent.com/BLR-vv/antigravity-update-preview/main/runtime/default-translations.json';
+const REMOTE_TRANS_TTL_MS = 15 * 60 * 1000; // 15 分钟云端译文缓存
+const SERVER_VERSION = '1.1.0';
+const DEFAULT_REMOTE_TRANSLATION_URLS = [
+  'https://raw.githubusercontent.com/BLR-vv/antigravity-update-preview/main/runtime/default-translations.json',
+  'https://cdn.jsdelivr.net/gh/BLR-vv/antigravity-update-preview@main/runtime/default-translations.json'
+];
 const REMOTE_TRANSLATIONS_CACHE_PATH = path.join(CACHE_DIR, 'remote-translations.json');
-const LLM_API_KEY = String(process.env.AG_TRANSLATE_API_KEY || '').trim();
-const LLM_API_BASE = String(process.env.AG_TRANSLATE_API_BASE || 'https://api.openai.com/v1').replace(/\/+$/, '');
-const LLM_MODEL = String(process.env.AG_TRANSLATE_MODEL || 'gpt-4o-mini').trim();
+const USER_CONFIG_PATH = path.join(CACHE_DIR, 'config.json');
 
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
 
@@ -468,6 +465,76 @@ function readTranslationFile(filePath, slot) {
 const cachedRemoteTranslations = { mtimeMs: -1, map: {} };
 let remoteTransLastFetchedAt = 0;
 
+function loadRuntimeConfig() {
+  let disk = {};
+  try {
+    if (fs.existsSync(USER_CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(USER_CONFIG_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') disk = parsed;
+    }
+  } catch {}
+
+  const apiKey = String(disk.apiKey ?? process.env.AG_TRANSLATE_API_KEY ?? '').trim();
+  const apiBase = String(disk.apiBase ?? process.env.AG_TRANSLATE_API_BASE ?? 'https://api.openai.com/v1')
+    .trim()
+    .replace(/\/+$/, '');
+  const model = String(disk.model ?? process.env.AG_TRANSLATE_MODEL ?? 'gpt-4o-mini').trim();
+  const provider = String(disk.provider || '').trim();
+  const isLocalLlm = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(apiBase);
+  const llmConfigured = Boolean(apiKey || (isLocalLlm && disk.apiBase));
+
+  const remoteDisabled =
+    disk.remoteSync === false || String(process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL || '').toLowerCase() === 'off';
+  const customUrl = String(disk.remoteTranslationsUrl || process.env.AG_UPDATE_PREVIEW_TRANSLATIONS_URL || '').trim();
+  const remoteUrls = remoteDisabled
+    ? []
+    : customUrl && customUrl.toLowerCase() !== 'off'
+    ? [customUrl]
+    : DEFAULT_REMOTE_TRANSLATION_URLS;
+
+  return {
+    provider,
+    apiKey,
+    apiBase,
+    model,
+    llmConfigured,
+    remoteSync: !remoteDisabled,
+    remoteUrls
+  };
+}
+
+function saveRuntimeConfig(patch) {
+  let existing = {};
+  try {
+    if (fs.existsSync(USER_CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(USER_CONFIG_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') existing = parsed;
+    }
+  } catch {}
+
+  const next = { ...existing };
+  if (typeof patch.provider === 'string') next.provider = patch.provider.trim();
+  if (typeof patch.apiBase === 'string') next.apiBase = patch.apiBase.trim().replace(/\/+$/, '');
+  if (typeof patch.model === 'string') next.model = patch.model.trim();
+  if (typeof patch.remoteSync === 'boolean') next.remoteSync = patch.remoteSync;
+  if (patch.clearApiKey === true) {
+    delete next.apiKey;
+  } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
+    next.apiKey = patch.apiKey.trim();
+  }
+
+  const tmp = `${USER_CONFIG_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, USER_CONFIG_PATH);
+  return loadRuntimeConfig();
+}
+
+function maskApiKey(key) {
+  if (!key) return '';
+  if (key.length <= 8) return '****';
+  return `${key.slice(0, 4)}****${key.slice(-4)}`;
+}
+
 function loadTranslations() {
   const bundled = readTranslationFile(BUNDLED_TRANSLATIONS_PATH, cachedBundledTranslations);
   const remote = readTranslationFile(REMOTE_TRANSLATIONS_CACHE_PATH, cachedRemoteTranslations);
@@ -489,31 +556,36 @@ function saveUserTranslation(version, entry) {
 }
 
 async function syncRemoteTranslations({ force = false } = {}) {
-  if (!REMOTE_TRANSLATIONS_URL) return false;
+  const cfg = loadRuntimeConfig();
+  if (!cfg.remoteSync || cfg.remoteUrls.length === 0) return false;
   const now = Date.now();
   if (!force && remoteTransLastFetchedAt > 0 && now - remoteTransLastFetchedAt < REMOTE_TRANS_TTL_MS) {
     return false;
   }
   remoteTransLastFetchedAt = now;
-  try {
-    const raw = await fetchUrlText(REMOTE_TRANSLATIONS_URL, 8000);
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    const tmp = `${REMOTE_TRANSLATIONS_CACHE_PATH}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, REMOTE_TRANSLATIONS_CACHE_PATH);
-    cachedRemoteTranslations.mtimeMs = -1;
-    cachedRemoteTranslations.map = parsed;
-    return true;
-  } catch {
-    return false;
+
+  for (const url of cfg.remoteUrls) {
+    try {
+      const raw = await fetchUrlText(url, 8000);
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const tmp = `${REMOTE_TRANSLATIONS_CACHE_PATH}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, REMOTE_TRANSLATIONS_CACHE_PATH);
+      cachedRemoteTranslations.mtimeMs = -1;
+      cachedRemoteTranslations.map = parsed;
+      return true;
+    } catch {}
   }
+  return false;
 }
 
 const inFlightTranslations = new Map();
+let lastLlmError = null;
 
 async function autoTranslateReleaseWithLlm(release) {
-  if (!LLM_API_KEY || !release || !release.version) return null;
+  const cfg = loadRuntimeConfig();
+  if (!cfg.llmConfigured || !release || !release.version) return null;
   const ver = String(release.version).trim().replace(/^v/i, '');
   if (inFlightTranslations.has(ver)) {
     return inFlightTranslations.get(ver);
@@ -521,6 +593,7 @@ async function autoTranslateReleaseWithLlm(release) {
 
   const job = (async () => {
     try {
+      lastLlmError = null;
       const srcPayload = {
         headline: release.headline || '',
         summary: release.summary || '',
@@ -530,18 +603,17 @@ async function autoTranslateReleaseWithLlm(release) {
           ? { otherSections: release.otherSections }
           : {})
       };
+      const headers = { 'Content-Type': 'application/json' };
+      if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 20000);
+      const timer = setTimeout(() => ctrl.abort(), 30000);
       let respJson;
       try {
-        const resp = await fetch(`${LLM_API_BASE}/chat/completions`, {
+        const resp = await fetch(`${cfg.apiBase}/chat/completions`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${LLM_API_KEY}`
-          },
+          headers,
           body: JSON.stringify({
-            model: LLM_MODEL,
+            model: cfg.model,
             temperature: 0.2,
             response_format: { type: 'json_object' },
             messages: [
@@ -555,7 +627,10 @@ async function autoTranslateReleaseWithLlm(release) {
           }),
           signal: ctrl.signal
         });
-        if (!resp.ok) throw new Error(`LLM HTTP ${resp.status}`);
+        if (!resp.ok) {
+          const errBody = await resp.text().catch(() => '');
+          throw new Error(`HTTP ${resp.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`);
+        }
         respJson = await resp.json();
       } finally {
         clearTimeout(timer);
@@ -577,10 +652,11 @@ async function autoTranslateReleaseWithLlm(release) {
         ...(Array.isArray(translated.otherSections) ? { otherSections: translated.otherSections } : {})
       };
       saveUserTranslation(ver, entry);
-      appendLog(`LLM auto-translated v${ver} via ${LLM_MODEL} and cached.`);
+      appendLog(`LLM auto-translated v${ver} via ${cfg.model} and cached.`);
       return entry;
     } catch (err) {
-      appendLog(`LLM auto-translate v${ver} failed: ${err && err.message ? err.message : String(err)}`);
+      lastLlmError = err && err.message ? err.message : String(err);
+      appendLog(`LLM auto-translate v${ver} failed: ${lastLlmError}`);
       return null;
     } finally {
       inFlightTranslations.delete(ver);
@@ -683,16 +759,17 @@ async function buildUpdateInfoPayload({ force = false } = {}) {
     selected = all.slice(0, 3);
   }
 
+  const runtimeCfg = loadRuntimeConfig();
   let transMap = loadTranslations();
   const hasMissing = selected.some((r) => !transMap[r.version] && !transMap[`v${r.version}`]);
-  if (hasMissing && REMOTE_TRANSLATIONS_URL) {
+  if (hasMissing && runtimeCfg.remoteSync) {
     const synced = await syncRemoteTranslations({ force });
     if (synced) {
       transMap = loadTranslations();
     }
   }
 
-  if (LLM_API_KEY && selected.length > 0) {
+  if (runtimeCfg.llmConfigured && selected.length > 0) {
     const missing = selected
       .filter((r) => !transMap[r.version] && !transMap[`v${r.version}`])
       .slice(0, 3);
@@ -724,6 +801,15 @@ async function buildUpdateInfoPayload({ force = false } = {}) {
     changelogSource: changelog.source,
     changelogFetchedAt: changelog.fetchedAt,
     fetchError: changelog.fetchError || null,
+    translationConfig: {
+      llmConfigured: runtimeCfg.llmConfigured,
+      provider: runtimeCfg.provider || '',
+      apiBase: runtimeCfg.apiBase,
+      model: runtimeCfg.model,
+      apiKeyMasked: maskApiKey(runtimeCfg.apiKey),
+      remoteSync: runtimeCfg.remoteSync,
+      lastLlmError
+    },
     releases
   };
 }
@@ -837,6 +923,49 @@ const server = http.createServer(async (req, res) => {
         ...body
       };
       sendJson(res, 200, { ok: true }, origin);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/config') {
+      const cfg = loadRuntimeConfig();
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          config: {
+            provider: cfg.provider,
+            apiBase: cfg.apiBase,
+            model: cfg.model,
+            llmConfigured: cfg.llmConfigured,
+            apiKeyMasked: maskApiKey(cfg.apiKey),
+            remoteSync: cfg.remoteSync
+          }
+        },
+        origin
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/save-config') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const next = saveRuntimeConfig(body || {});
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          config: {
+            provider: next.provider,
+            apiBase: next.apiBase,
+            model: next.model,
+            llmConfigured: next.llmConfigured,
+            apiKeyMasked: maskApiKey(next.apiKey),
+            remoteSync: next.remoteSync
+          }
+        },
+        origin
+      );
       return;
     }
 

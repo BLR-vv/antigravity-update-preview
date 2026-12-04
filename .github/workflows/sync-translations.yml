@@ -1,0 +1,47 @@
+name: Auto-Translate Antigravity Changelog
+
+on:
+  schedule:
+    # 每 2 小时自动巡检一次官网 changelog.md，发现新版本自动翻译入库
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  models: read
+
+concurrency:
+  group: sync-translations
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sync and translate missing releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AG_TRANSLATE_API_KEY: ${{ secrets.AG_TRANSLATE_API_KEY }}
+          AG_TRANSLATE_API_BASE: ${{ secrets.AG_TRANSLATE_API_BASE }}
+          AG_TRANSLATE_MODEL: ${{ secrets.AG_TRANSLATE_MODEL }}
+        run: node runtime/sync-translations.mjs
+
+      - name: Commit updated translations if changed
+        run: |
+          if git diff --quiet runtime/default-translations.json; then
+            echo "No new translations to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add runtime/default-translations.json
+          git commit -m "chore: 自动同步并翻译最新 Antigravity 更新日志"
+          git push

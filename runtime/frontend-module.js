@@ -6,7 +6,15 @@
 
   const API_BASE = 'http://127.0.0.1:47621';
   const OVERLAY_ID = 'ag-update-preview-overlay';
-  const PLUGIN_VERSION = '1.0.0';
+  const PLUGIN_VERSION = '1.1.0';
+  const TRANSLATE_PRESETS = [
+    { id: 'deepseek', label: 'DeepSeek', apiBase: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { id: 'siliconflow', label: '硅基流动', apiBase: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+    { id: 'gemini', label: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+    { id: 'openai', label: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    { id: 'ollama', label: '本地 Ollama', apiBase: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+    { id: 'custom', label: '自定义', apiBase: '', model: '' }
+  ];
   const RAW_START_CMD = '__AG_UPDATE_PREVIEW_START_CMD__';
   const START_CMD_HINT = RAW_START_CMD.startsWith('__AG_')
     ? 'node "<plugin-dir>/runtime/install.mjs" start'
@@ -349,6 +357,19 @@
       headerActions.appendChild(langToggle);
     }
 
+    const settingsBtn = createEl(
+      'button',
+      `ag-up-icon-btn${state.settingsOpen ? ' active' : ''}`,
+      '译文设置'
+    );
+    settingsBtn.type = 'button';
+    settingsBtn.addEventListener('click', () => {
+      state.settingsOpen = !state.settingsOpen;
+      state.settingsMsg = '';
+      renderModalContent(overlay, state);
+    });
+    headerActions.appendChild(settingsBtn);
+
     const refreshBtn = createEl('button', 'ag-up-icon-btn', loading ? '刷新中…' : '刷新');
     refreshBtn.type = 'button';
     refreshBtn.disabled = Boolean(loading);
@@ -368,6 +389,171 @@
     const body = createEl('div', 'ag-up-body');
     body.setAttribute('data-markdown-root', 'true');
     body.setAttribute('translate', 'no');
+
+    if (state.settingsOpen) {
+      const cfg = payload?.translationConfig || {};
+      const panel = createEl('section', 'ag-up-settings-card');
+      const panelHead = createEl('div', 'ag-up-settings-head');
+      panelHead.appendChild(createEl('div', 'ag-up-settings-title', '自动翻译设置（仅保存在本机 cache/config.json）'));
+      panelHead.appendChild(
+        createEl(
+          'div',
+          'ag-up-settings-sub',
+          '默认自动同步云端社区译文；如需新版本发布后 0 等待本地实时直翻，可任选下方 OpenAI 兼容模型或本地 Ollama。'
+        )
+      );
+      panel.appendChild(panelHead);
+
+      const presetRow = createEl('div', 'ag-up-preset-row');
+      const formDraft = state.settingsDraft || {
+        provider: cfg.provider || 'deepseek',
+        apiBase: cfg.apiBase || 'https://api.deepseek.com/v1',
+        model: cfg.model || 'deepseek-chat',
+        apiKey: '',
+        remoteSync: cfg.remoteSync !== false
+      };
+      state.settingsDraft = formDraft;
+
+      const baseInput = createEl('input', 'ag-up-input');
+      baseInput.type = 'text';
+      baseInput.placeholder = 'https://api.deepseek.com/v1';
+      baseInput.value = formDraft.apiBase || '';
+      baseInput.addEventListener('input', () => {
+        formDraft.apiBase = baseInput.value;
+      });
+
+      const modelInput = createEl('input', 'ag-up-input');
+      modelInput.type = 'text';
+      modelInput.placeholder = 'deepseek-chat';
+      modelInput.value = formDraft.model || '';
+      modelInput.addEventListener('input', () => {
+        formDraft.model = modelInput.value;
+      });
+
+      const keyInput = createEl('input', 'ag-up-input');
+      keyInput.type = 'password';
+      keyInput.autocomplete = 'off';
+      keyInput.placeholder = cfg.apiKeyMasked
+        ? `已保存 (${cfg.apiKeyMasked})，留空保持不变`
+        : '填入 API Key（本地 Ollama 可留空）';
+      keyInput.value = formDraft.apiKey || '';
+      keyInput.addEventListener('input', () => {
+        formDraft.apiKey = keyInput.value;
+      });
+
+      for (const p of TRANSLATE_PRESETS) {
+        const pBtn = createEl('button', `ag-up-preset-btn${formDraft.provider === p.id ? ' active' : ''}`, p.label);
+        pBtn.type = 'button';
+        pBtn.addEventListener('click', () => {
+          formDraft.provider = p.id;
+          if (p.apiBase) {
+            formDraft.apiBase = p.apiBase;
+            baseInput.value = p.apiBase;
+          }
+          if (p.model) {
+            formDraft.model = p.model;
+            modelInput.value = p.model;
+          }
+          renderModalContent(overlay, state);
+        });
+        presetRow.appendChild(pBtn);
+      }
+      panel.appendChild(presetRow);
+
+      const grid = createEl('div', 'ag-up-form-grid');
+      const addField = (labelText, inputEl, fullWidth = false) => {
+        const wrap = createEl('label', `ag-up-field${fullWidth ? ' ag-up-field-full' : ''}`);
+        wrap.appendChild(createEl('span', 'ag-up-field-label', labelText));
+        wrap.appendChild(inputEl);
+        grid.appendChild(wrap);
+      };
+      addField('API Base URL', baseInput, true);
+      addField('模型名称 (Model)', modelInput);
+      addField('API Key', keyInput);
+      panel.appendChild(grid);
+
+      const syncLabel = createEl('label', 'ag-up-check-row');
+      const syncCheck = createEl('input');
+      syncCheck.type = 'checkbox';
+      syncCheck.checked = formDraft.remoteSync !== false;
+      syncCheck.addEventListener('change', () => {
+        formDraft.remoteSync = syncCheck.checked;
+      });
+      syncLabel.appendChild(syncCheck);
+      syncLabel.appendChild(createEl('span', '', '自动同步 GitHub 仓库最新中文译文（免 Key，定时自动更新）'));
+      panel.appendChild(syncLabel);
+
+      if (state.settingsMsg) {
+        panel.appendChild(createEl('div', 'ag-up-settings-msg', state.settingsMsg));
+      }
+
+      const actions = createEl('div', 'ag-up-settings-actions');
+      if (cfg.apiKeyMasked) {
+        const clearBtn = createEl('button', 'ag-up-link-btn', '清除已存 Key');
+        clearBtn.type = 'button';
+        clearBtn.addEventListener('click', async () => {
+          try {
+            await fetch(`${API_BASE}/api/save-config`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ clearApiKey: true })
+            });
+            formDraft.apiKey = '';
+            state.settingsMsg = '已清除本地保存的 API Key。';
+            await loadUpdateInfo(overlay, state, false);
+          } catch {
+            state.settingsMsg = '清除失败，请确认本地服务正在运行。';
+            renderModalContent(overlay, state);
+          }
+        });
+        actions.appendChild(clearBtn);
+      }
+
+      const rightBtns = createEl('div', 'ag-up-footer-right');
+      const closeSettingsBtn = createEl('button', 'ag-up-btn ag-up-btn-secondary', '收起');
+      closeSettingsBtn.type = 'button';
+      closeSettingsBtn.addEventListener('click', () => {
+        state.settingsOpen = false;
+        renderModalContent(overlay, state);
+      });
+      rightBtns.appendChild(closeSettingsBtn);
+
+      const saveBtn = createEl('button', 'ag-up-btn ag-up-btn-primary', state.savingSettings ? '保存中…' : '保存并立即翻译');
+      saveBtn.type = 'button';
+      saveBtn.disabled = Boolean(state.savingSettings);
+      saveBtn.addEventListener('click', async () => {
+        state.savingSettings = true;
+        state.settingsMsg = '';
+        renderModalContent(overlay, state);
+        try {
+          const resp = await fetch(`${API_BASE}/api/save-config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: formDraft.provider,
+              apiBase: formDraft.apiBase,
+              model: formDraft.model,
+              apiKey: formDraft.apiKey,
+              remoteSync: formDraft.remoteSync
+            })
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          formDraft.apiKey = '';
+          state.savingSettings = false;
+          state.settingsOpen = false;
+          state.settingsDraft = null;
+          await loadUpdateInfo(overlay, state, true);
+        } catch (err) {
+          state.savingSettings = false;
+          state.settingsMsg = `保存失败：${err && err.message ? err.message : '无法连接本地服务'}`;
+          renderModalContent(overlay, state);
+        }
+      });
+      rightBtns.appendChild(saveBtn);
+      actions.appendChild(rightBtns);
+      panel.appendChild(actions);
+      body.appendChild(panel);
+    }
 
     if (loading && !payload) {
       const loadingBox = createEl('div', 'ag-up-state-box');
@@ -405,8 +591,20 @@
       } else {
         const hasMissingZh = releases.some((r) => !r.zh);
         if (hasMissingZh && currentLang === 'zh') {
-          const tip = createEl('div', 'ag-up-banner ag-up-banner-info');
-          tip.textContent = '部分全新版本暂未缓存中文译文，以下自动展示官方英文原文；可点击左下角「复制更新说明」发给 AI 翻译并写入本地缓存。';
+          const tip = createEl('div', 'ag-up-banner ag-up-banner-info ag-up-banner-row');
+          const tipText = createEl('span');
+          const llmErr = payload.translationConfig?.lastLlmError;
+          tipText.textContent = llmErr
+            ? `新版本实时翻译失败（${llmErr}），暂展示官方英文原文；可检查「译文设置」或点击左下角复制给 AI 翻译入库。`
+            : '该新版本云端译文尚未同步，暂展示官方英文原文；可点击右侧「配置实时翻译」接入任意大模型/Ollama，或点击左下角一键复制给 AI 翻译入库。';
+          tip.appendChild(tipText);
+          const cfgQuickBtn = createEl('button', 'ag-up-banner-btn', '配置实时翻译');
+          cfgQuickBtn.type = 'button';
+          cfgQuickBtn.addEventListener('click', () => {
+            state.settingsOpen = true;
+            renderModalContent(overlay, state);
+          });
+          tip.appendChild(cfgQuickBtn);
           body.appendChild(tip);
         }
 
