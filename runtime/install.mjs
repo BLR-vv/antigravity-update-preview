@@ -515,9 +515,16 @@ async function relaunchAntigravity() {
 
 function writeVbsLauncher() {
   fs.mkdirSync(path.dirname(VBS_LAUNCHER), { recursive: true });
-  const nodeExe = process.execPath;
-  const cmd = `""${nodeExe}"" ""${SERVER_SCRIPT}""`;
-  const vbs = `\uFEFFSet WshShell = CreateObject("WScript.Shell")\r\nWshShell.Run "${cmd}", 0, False\r\n`;
+  const nodeExe = process.execPath.replace(/"/g, '""');
+  const scriptPath = SERVER_SCRIPT.replace(/"/g, '""');
+  const vbs = [
+    '\uFEFFSet fso = CreateObject("Scripting.FileSystemObject")',
+    'Set WshShell = CreateObject("WScript.Shell")',
+    `nodeBin = "${nodeExe}"`,
+    'If Not fso.FileExists(nodeBin) Then nodeBin = "node"',
+    `WshShell.Run """" & nodeBin & """ ""${scriptPath}""", 0, False`,
+    ''
+  ].join('\r\n');
   fs.writeFileSync(VBS_LAUNCHER, vbs, 'utf16le');
   try {
     if (fs.existsSync(LEGACY_VBS_LAUNCHER)) fs.unlinkSync(LEGACY_VBS_LAUNCHER);
